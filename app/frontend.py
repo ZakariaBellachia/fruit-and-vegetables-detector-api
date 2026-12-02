@@ -2,7 +2,7 @@ import streamlit as st
 import requests
 import os
 
-API_URL = os.getenv("API_URL", "https://fruit-backend-1-0-1.onrender.com/predict")
+API_URL = os.getenv("API_URL", "http://backend:8000/predict")
 
 st.title("Fruits and Vegetables Detection")
 
@@ -11,26 +11,50 @@ uploaded_file = st.file_uploader("Upload an image", type=["jpg", "jpeg", "png"])
 if st.button("Predict"):
     if uploaded_file is None:
         st.warning("Please upload an image first!")
+
     else:
-        image_bytes = uploaded_file.read()
-        st.image(uploaded_file, caption="Uploaded Image", width=400)
+        image_bytes = uploaded_file.getvalue()
 
-        files = {"file": (uploaded_file.name, image_bytes, uploaded_file.type)}
-        
-        response = requests.post(API_URL, files=files)
+        st.image(
+            image_bytes,
+            caption="Uploaded Image",
+            width=400
+        )
 
-        if response.status_code == 200:
-            result = response.json()
+        files = {
+            "file": (
+                uploaded_file.name,
+                image_bytes,
+                uploaded_file.type
+            )
+        }
 
-            st.success("Prediction completed successfully!")
+        try:
+            response = requests.post(API_URL, files=files)
 
-            label = result["predicted_label"].upper()
-            confidence = result["confidence"]
+            if response.status_code == 200:
+                result = response.json()
 
-            st.subheader("Result")
-            st.write(f"Prediction: {label}")
-            st.write(f"Confidence: {confidence}%")
+                if "predicted_label" in result:
+                    st.success("Prediction completed successfully!")
 
-        else:
-            st.error("Backend error. Is the API running?")
-            
+                    label = result["predicted_label"].upper()
+                    confidence = result["confidence"]
+
+                    st.subheader("Result")
+                    st.write(f"Prediction: {label}")
+                    st.write(f"Confidence: {confidence}%")
+
+                else:
+                    st.error("Prediction failed!")
+                    st.write(result.get("error", result))
+
+            else:
+                st.error(f"Backend error: {response.status_code}")
+                st.write(response.text)
+
+        except requests.exceptions.RequestException as e:
+            st.error(f"Connection error: {e}")
+
+
+

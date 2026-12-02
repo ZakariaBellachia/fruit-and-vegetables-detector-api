@@ -1,7 +1,8 @@
 import os
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File , HTTPException
 import tensorflow as tf
+from tensorflow.keras.applications.resnet50 import preprocess_input
 from PIL import Image
 import io
 import random
@@ -20,13 +21,9 @@ from PIL import Image
 # ----------------------------------------
 import os
 
-MODEL_PATH = os.path.join(os.getcwd(), "model", "fruit_vegetable_model.tflite")
+MODEL_PATH = os.path.join(os.getcwd(), "model", "fruit_vegetable_model.h5")
 # Load TFLite model
-interpreter = tf.lite.Interpreter(model_path=MODEL_PATH)
-interpreter.allocate_tensors()
-
-input_details = interpreter.get_input_details()
-output_details = interpreter.get_output_details() # only once, no need to call in endpoint
+model = tf.keras.models.load_model(MODEL_PATH)
 # label map (index → label)
 label_map = {'Apple': 0, 'Banana': 1, 'Broccoli': 2, 'Carrots': 3, 'Cauliflower': 4, 'Chili': 5, 
              'Coconut': 6, 'Cucumber': 7, 'Custard apple': 8, 'Dates': 9, 'Garlic': 10, 'Grape': 11, 
@@ -44,42 +41,46 @@ def read_root():
 @app.get("/about")
 def read_about():
     return {"description": "This API detects fruits and vegetables using a trained CNN model."}
+
 @app.post("/predict")
 async def predict_fruits_and_vegetables(file: UploadFile = File(...)):
     try:
-        # Read file
+        # Read uploaded image
         contents = await file.read()
         image = Image.open(io.BytesIO(contents)).convert("RGB")
 
-        # Resize to match training size
-        image = image.resize((224, 224))  # adjust to your model input
+        # Resize
+        image = image.resize((224, 224))
 
-        # Convert to numpy + normalize
-        image_arr = np.array(image, dtype=np.float32) / 255.0
+        # Convert to NumPy
+        image_arr = np.array(image, dtype=np.float32)
+
+        # ResNet50 preprocessing
+        image_arr = preprocess_input(image_arr)
+
+        # Add batch dimension
         image_arr = np.expand_dims(image_arr, axis=0)
 
-        # Run TFLite prediction
-        interpreter.set_tensor(input_details[0]["index"], image_arr)
-        interpreter.invoke()  
+        # H5 model prediction
+        predictions = model.predict(image_arr)
 
-        # Get output from TFLite model
-        predictions = interpreter.get_tensor(output_details[0]["index"])
-
-        # Compute class and confidence
+        # Predicted class and confidence
         predicted_class = int(np.argmax(predictions[0]))
         confidence = float(np.max(predictions[0]))
 
-        # Map index → label
+        # Map index to label
         label_map_inv = {v: k for k, v in label_map.items()}
-        predicted_label = label_map_inv.get(predicted_class, "Unknown")
-        
+        predicted_label = label_map_inv.get(
+            predicted_class, "Unknown"
+        )
+
         return {
             "predicted_label": predicted_label,
             "confidence": round(confidence * 100, 2)
         }
 
     except Exception as e:
-        return {"error": str(e)}
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health():
